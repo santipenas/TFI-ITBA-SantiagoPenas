@@ -38,3 +38,16 @@ class AgentState(BaseModel):
 
     # Control de flujo y enrutamiento
     next_step: str = Field(default="supervisor", description="Siguiente nodo a ejecutar")
+
+    # Trazabilidad estructurada del turno (para auditoría, evaluación y demo UI)
+    routed_agent: str | None = Field(default=None, description="Agente elegido por el Supervisor en el turno actual")
+    tools_used: list[str] = Field(default_factory=list, description="Herramientas ejecutadas en el turno actual")
+    skills_loaded: list[str] = Field(default_factory=list, description="Skills SKILL.md aplicados en el turno actual")
+    proposal_generated: bool = Field(default=False, description="Indica si el analista generó una propuesta de trade")
+    risk_decision: str | None = Field(
+        default=None,
+        description="Resultado de gobernanza de riesgo (APPROVED, REJECTED, USER_REJECTED, PORTFOLIO_INFO, ERROR)",
+    )
+    risk_rejection_reasons: list[str] = Field(
+        default_factory=list, description="Motivos de rechazo del motor determinista de riesgo"
+    )

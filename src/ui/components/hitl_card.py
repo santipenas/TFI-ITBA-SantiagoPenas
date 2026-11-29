@@ -41,8 +41,8 @@ def render_hitl_card(interrupt_data: dict, on_verdict_callback):
         )
 
         btn_col1, btn_col2 = st.columns(2)
-        if btn_col1.button("✅ APROBAR Y ENVIAR AL BROKER", type="primary", use_container_width=True):
+        if btn_col1.button("✅ APROBAR Y ENVIAR AL BROKER", type="primary", width="stretch"):
             on_verdict_callback("APPROVE")
 
-        if btn_col2.button("❌ RECHAZAR Y CANCELAR ORDEN", type="secondary", use_container_width=True):
+        if btn_col2.button("❌ RECHAZAR Y CANCELAR ORDEN", type="secondary", width="stretch"):
             on_verdict_callback("REJECT")

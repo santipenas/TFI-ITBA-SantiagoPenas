@@ -1,7 +1,7 @@
 [project]
 name = "itba-financial-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "Sistema Multiagente de Inteligencia Financiera, Control de Riesgo y Ejecución Supervisada (HITL) - ITBA TFI"
 readme = "README.md"
 authors = [
     { name = "Santiago Penas", email = "penassantiago@gmail.com" }

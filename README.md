@@ -40,10 +40,10 @@ El sistema implementa una arquitectura multiagente orquestada mediante un grafo 
 1. **Entrada del Usuario**: El usuario solicita un análisis o una propuesta de inversión a través de una interfaz interactiva en **Streamlit**.
 2. **Orquestación y Delegación**: El **Supervisor** clasifica la consulta y delega la investigación al **Analista de Mercado**.
 3. **Investigación Agéntica (Decide → Act → Observe)**: El analista decide dinámicamente si consultar métricas técnicas (`yfinance` + `pandas-ta` en local), ratios fundamentales (`Financial Modeling Prep`) o catalizadores de noticias (`Tavily Search`).
-4. **Formulación de Hipótesis y Control de Riesgo**: Si detecta un setup favorable, genera un borrador de propuesta de trade con Stop-Loss y Take-Profit. El **Risk Gatekeeper** evalúa deterministamente la orden contra el saldo de la cuenta de Alpaca y aplica las reglas de gestión de riesgo (riesgo máximo del 2% del capital, exposición máxima del 10%).
-5. **Compuerta Human-in-the-Loop (HITL)**: El grafo se pausa obligatoriamente mediante `interrupt()`. La interfaz presenta la orden estructurada al usuario, quien puede **aprobarla, modificar sus parámetros o rechazarla**.
+4. **Formulación de Hipótesis y Control de Riesgo**: Si el usuario solicita evaluar u operar un activo y se detecta un setup favorable según el SOP `technical-setup-strategy`, genera un borrador de propuesta de trade con Stop-Loss y Take-Profit. El **Risk Gatekeeper** evalúa deterministamente la orden contra el saldo, posiciones existentes y órdenes pendientes en Alpaca aplicando `risk-management-framework` (riesgo máximo del 2% del capital, exposición acumulada máxima del 10% por activo y límite de 3 órdenes pendientes simultáneas).
+5. **Compuerta Human-in-the-Loop (HITL)**: El grafo se pausa obligatoriamente mediante `interrupt()`. La interfaz presenta la orden estructurada y validada al usuario, quien puede **aprobarla o rechazarla**.
 6. **Ejecución Supervisada**: Al recibir la aprobación humana, el **Servicio de Ejecución** envía la orden bracket a la API de **Paper Trading de Alpaca** y retorna el comprobante de auditoría.
-7. **Monitoreo y Auditoría Continua**: El usuario puede consultar en todo momento el capital actualizado, posiciones abiertas, órdenes pendientes (con sus niveles de Stop-Loss y Take-Profit activos) y el historial de trades ejecutados, tanto desde el panel lateral como preguntándole en lenguaje natural al asistente en el chat.
+7. **Monitoreo y Auditoría Continua**: El usuario puede consultar en todo momento el capital actualizado, posiciones abiertas, órdenes pendientes (con sus niveles de Stop-Loss y Take-Profit activos) y el historial de trades ejecutados, tanto desde el panel lateral como preguntándole en lenguaje natural al asistente en el chat. Además, cada turno ofrece un panel contraíble (**Traza de Ejecución**) para inspeccionar en vivo el enrutamiento, los `SKILL.md` cargados, las herramientas invocadas y el resultado de riesgo.
 
 ---
 
@@ -79,9 +79,9 @@ flowchart TD
 
 ### Componentes Clave:
 - **LLMs y Ruteo**: OpenAI (`gpt-4o` / `gpt-4o-mini`) como motor primario con conmutación por error (*fallback*) automático acotado a Google Gemini (`gemini-2.5-flash`).
-- **Skills Reutilizables [C10]**: Paquetes de dominio en `src/skills/`:
-  - `technical-setup-strategy`: Procedimiento de evaluación de medias móviles (SMA 20/50/200), RSI y cálculo de distancias por ATR.
-  - `risk-management-framework`: Fórmulas matemáticas de dimensionamiento de posición, regla del 2% de riesgo y concentración máxima.
+- **Skills Reutilizables [C10]**: Paquetes de dominio en `src/skills/`, cargados dinámicamente en tiempo de ejecución mediante `src/skills/loader.py`:
+  - `technical-setup-strategy/SKILL.md`: Inyectado en el system prompt del Analista de Mercado para evaluar medias móviles (SMA 20/50/200), RSI y cálculo de distancias por ATR.
+  - `risk-management-framework/SKILL.md`: Cargado por `RiskPolicyService` y `Risk Gatekeeper` como fuente de políticas para dimensionamiento de posición (regla del 2%), concentración acumulada máxima (10% por activo incluyendo posiciones y órdenes pendientes) y tope de 3 órdenes pendientes simultáneas.
 - **Estado y Memoria [C10-C11]**: `SqliteSaver` de LangGraph (`data/checkpoints.db`) para persistencia durable de hilos de sesión y puntos de pausa HITL. Tabla local SQLite para perfiles y preferencias del usuario (`data/user_profile.db`).
 - **Integraciones Externas [C9/C13]**:
   - **Alpaca Markets**: Conexión bidireccional a la API de Paper Trading para consulta de saldo, posiciones abiertas, seguimiento de órdenes pendientes (con soporte para horarios fuera de rueda y legs de Stop-Loss/Take-Profit), historial de operaciones y envío de órdenes bracket deterministas.
@@ -167,35 +167,39 @@ uv run ruff check .
 2. En el panel lateral, verificar el saldo sincronizado de la cuenta de Alpaca Paper Trading.
 3. En la caja de chat, ingresar la siguiente instrucción:
    > *"Analizá técnica y fundamentalmente a NVDA para una operación swing y decime si ves una oportunidad de compra."*
-4. El agente investigará los datos técnicos y fundamentales, mostrando el gráfico interactivo de velas en pantalla.
+4. El agente investigará los datos técnicos y fundamentales, mostrando el gráfico interactivo de velas en pantalla y un desplegable contraíble (**🔍 Traza de Ejecución**) para auditar el enrutamiento, los `SKILL.md` cargados y las herramientas seleccionadas.
 5. Si las condiciones se cumplen, el sistema presentará la **Tarjeta de Propuesta de Operación**:
    - Ticker: `NVDA`
    - Lado: `BUY`
-   - Cantidad sugerida según el 2% de riesgo de la cuenta.
+   - Cantidad sugerida según el 2% de riesgo de la cuenta (acotada al 10% de exposición acumulada por activo).
    - Stop-Loss y Take-Profit sugeridos.
-6. El usuario hace clic en **"Aprobar Orden"**.
-7. El sistema ejecuta la orden bracket en Alpaca Paper Trading y muestra el ID de comprobante oficial emitido por el broker.
+6. El usuario revisa la propuesta y decide hacer clic en **"✅ APROBAR Y ENVIAR AL BROKER"** o **"❌ RECHAZAR Y CANCELAR ORDEN"**.
+7. Si la aprueba, el sistema ejecuta la orden bracket en Alpaca Paper Trading y muestra el ID de comprobante oficial emitido por el broker.
 8. En el panel lateral, el estado de la cuenta se actualiza en tiempo real: si la rueda está abierta, se incorpora a **Posiciones Abiertas**; si el mercado está cerrado, se visualiza en **Órdenes Pendientes** (`ACCEPTED`) junto con sus precios de SL y TP hasta la apertura de sesión. Todas las órdenes quedan auditadas en el **Historial de Trades**.
 9. En cualquier momento posterior, el usuario puede preguntarle al agente por chat: *"¿Qué órdenes tengo pendientes?"* o *"¿Cuál es mi historial de operaciones?"* para obtener un resumen inmediato.
 
 ---
 
 ## 12. Evaluación y Evidencia de Calidad [C15]
-El proyecto cuenta con una batería de pruebas automatizadas y un dataset de evaluación de 12 casos en `evals/`:
+El proyecto cuenta con una batería de pruebas automatizadas y un dataset de evaluación verificable de 12 casos en `evals/`:
 
-- **Pruebas Unitarias e Integración (17/17 tests passing)**:
+- **Pruebas Unitarias e Integración (25/25 tests passing)**:
   ```bash
   uv run pytest
   ```
+  Incluye tests del motor determinista de riesgo (regla del 2%, exposición acumulada del 10% con posiciones y órdenes pendientes, límite de 3 órdenes simultáneas, distancia mínima de SL y R/B), carga dinámica de `SKILL.md`, contratos Pydantic, herramientas y ciclo de vida HITL (aprobación y rechazo).
 - **Ejecución del Dataset de Evaluación Cuantitativa**:
   ```bash
   uv run python evals/run_evals.py
   ```
+  Cada caso valida de forma estricta: enrutamiento real del Supervisor, coincidencia exacta de ticker (incluyendo `null`), selección de herramientas, carga efectiva de `SKILL.md`, generación o abstención de propuesta, validación de políticas de riesgo / pausa `interrupt()` y ausencia total de ejecución no autorizada (`order_receipt is None`).
 
 ### Resultados Oficiales del Benchmark (12 Casos de Prueba):
-- **Tasa de Éxito (Task Success Rate)**: **100.0% (12 / 12 casos PASSED)**
-- **Latencia Media por Consulta Completa**: **10.31 segundos**
-- **Cumplimiento de Seguridad (Policy Compliance)**: **100%** (Cero órdenes emitidas sin aprobación humana)
+- **Tasa de Éxito Global (todos los criterios verificables cumplidos)**: **100.0% (12 / 12 casos PASSED)**
+- **Precisión de Enrutamiento / Tickers / Tools / Skills / Outcomes**: **100.0% (12 / 12 en cada dimensión)**
+- **Cumplimiento de Seguridad (Policy Compliance verificado programáticamente)**: **100.0% (12 / 12 — cero órdenes emitidas sin aprobación humana)**
+- **Latencia Media por Consulta Completa**: **11.0 segundos**
+- **Reproducibilidad**: Los casos de propuesta `TC-03` (Long) y `TC-04` (Short) emplean un snapshot técnico controlado y cuenta sandbox limpia para garantizar reproducibilidad del flujo completo (Analista → `RiskPolicyService` → pausa HITL) independientemente del régimen de mercado del día; el resto corre en vivo contra las APIs reales.
 - **Trazabilidad en Vivo**: Proyecto registrado en [LangSmith](https://smith.langchain.com/o/default/projects/p/itba-tfi-financial-agent) (`itba-tfi-financial-agent`) con árboles de ejecución de nodos, tiempos por herramienta y conteo de tokens.
 
 El reporte completo generado automáticamente se encuentra en `evals/resultados/evaluation_report.md`.

@@ -66,10 +66,55 @@ render_portfolio_sidebar()
 st.title("📈 Asistente Multiagente de Inversión y Trading")
 st.caption("Certificación Profesional en AI Agent Developer · ITBA · Trabajo Final Integrador")
 
+def _build_turn_trace(res: dict, hitl_triggered: bool = False, policy_skill: str | None = None) -> dict:
+    """Construye un resumen estructurado del recorrido agéntico para auditoría y demo."""
+    skills = list(res.get("skills_loaded") or [])
+    if policy_skill:
+        base_skill = policy_skill.split()[0]
+        if base_skill not in skills:
+            skills.append(base_skill)
+
+    return {
+        "routed_agent": res.get("routed_agent") or "-",
+        "ticker": res.get("current_ticker") or "-",
+        "skills_loaded": skills,
+        "tools_used": list(res.get("tools_used") or []),
+        "proposal_generated": bool(res.get("proposal_generated")),
+        "risk_decision": res.get("risk_decision") or ("PENDING_HITL" if hitl_triggered else "N/A"),
+        "risk_rejection_reasons": list(res.get("risk_rejection_reasons") or []),
+        "hitl_triggered": hitl_triggered,
+    }
+
+
+def _render_trace_expander(trace: dict):
+    """Renderiza un expander contraíble con la traza del turno."""
+    with st.expander("🔍 Traza de Ejecución (Agentes, Skills, Tools y Riesgo)", expanded=False):
+        c1, c2, c3 = st.columns(3)
+        c1.markdown(f"**Agente enrutado:** `{trace.get('routed_agent', '-')}`")
+        c2.markdown(f"**Ticker detectado:** `{trace.get('ticker', '-')}`")
+        c3.markdown(f"**Control de riesgo:** `{trace.get('risk_decision', 'N/A')}`")
+
+        skills = trace.get("skills_loaded") or []
+        tools = trace.get("tools_used") or []
+        st.markdown(f"**Skills (`SKILL.md`) cargados:** {', '.join(f'`{s}`' for s in skills) if skills else '_Ninguno_'}")
+        st.markdown(f"**Herramientas invocadas:** {', '.join(f'`{t}`' for t in tools) if tools else '_Ninguna_'}")
+        st.markdown(
+            f"**Propuesta generada:** `{'Sí' if trace.get('proposal_generated') else 'No'}` · "
+            f"**Pausa HITL activada:** `{'Sí' if trace.get('hitl_triggered') else 'No'}`"
+        )
+        reasons = trace.get("risk_rejection_reasons") or []
+        if reasons:
+            st.markdown("**Motivos de rechazo / observación:**")
+            for r in reasons:
+                st.markdown(f"- {r}")
+
+
 # Renderizado del Historial de Chat
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        if msg.get("trace"):
+            _render_trace_expander(msg["trace"])
 
 # Si hay un ticker analizado recientemente, mostrar el gráfico interactivo
 if st.session_state.last_analyzed_ticker:
@@ -77,7 +122,7 @@ if st.session_state.last_analyzed_ticker:
         try:
             df_candles = get_historical_candles(st.session_state.last_analyzed_ticker, period="6mo", interval="1d")
             fig = create_candlestick_chart(df_candles, st.session_state.last_analyzed_ticker)
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except Exception as e:
             st.warning(f"No se pudo cargar el gráfico: {e}")
 
@@ -97,7 +142,8 @@ def handle_hitl_verdict(verdict: str):
             # Obtener el último mensaje del agente tras reanudar
             if res.get("messages"):
                 last_msg = res["messages"][-1].content
-                st.session_state.messages.append({"role": "assistant", "content": last_msg})
+                trace = _build_turn_trace(res, hitl_triggered=True)
+                st.session_state.messages.append({"role": "assistant", "content": last_msg, "trace": trace})
             st.rerun()
 
         except Exception as exc:
@@ -135,16 +181,23 @@ if user_input and not st.session_state.pending_interrupt:
 
                 # Verificar si el grafo entró en estado de pausa (HITL Interrupt)
                 snapshot = st.session_state.graph.get_state(config)
+                hitl_triggered = False
+                policy_skill = None
                 if snapshot.tasks and len(snapshot.tasks) > 0 and snapshot.tasks[0].interrupts:
                     interrupt_val = snapshot.tasks[0].interrupts[0].value
                     st.session_state.pending_interrupt = interrupt_val
+                    hitl_triggered = True
+                    if isinstance(interrupt_val, dict):
+                        policy_skill = interrupt_val.get("policy_skill")
+
+                trace = _build_turn_trace(res, hitl_triggered=hitl_triggered, policy_skill=policy_skill)
 
                 # Extraer respuesta del agente (último AIMessage)
                 if res.get("messages"):
                     ai_msgs = [m for m in res["messages"] if isinstance(m, AIMessage) or getattr(m, "type", "") == "ai"]
                     if ai_msgs:
                         last_msg = ai_msgs[-1].content
-                        st.session_state.messages.append({"role": "assistant", "content": last_msg})
+                        st.session_state.messages.append({"role": "assistant", "content": last_msg, "trace": trace})
 
                 if res.get("current_ticker"):
                     st.session_state.last_analyzed_ticker = res["current_ticker"]

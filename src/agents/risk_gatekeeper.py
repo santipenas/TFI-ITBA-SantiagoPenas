@@ -72,6 +72,8 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
             )
         return {
             "messages": [AIMessage(content=msg)],
+            "tools_used": list(dict.fromkeys([*state.tools_used, "get_account_and_positions"])),
+            "risk_decision": "ERROR" if isinstance(account_obs, ToolErrorObservation) else "PORTFOLIO_INFO",
             "next_step": "respond",
         }
 
@@ -79,26 +81,31 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
     logger.info("Iniciando auditoría de riesgo para propuesta: %s %s", draft.side, draft.ticker)
 
     account_obs = get_account_and_positions()
+    tools_used = list(dict.fromkeys([*state.tools_used, "get_account_and_positions"]))
     if isinstance(account_obs, ToolErrorObservation):
         msg = f"⚠️ **Operación Detenida por Riesgo**: No se pudo verificar el saldo de la cuenta con Alpaca Paper ({account_obs.message}). Ninguna orden puede autorizarse sin verificación de capital."
         return {
             "messages": [AIMessage(content=msg)],
             "trade_proposal": None,
+            "tools_used": tools_used,
+            "risk_decision": "ERROR",
+            "risk_rejection_reasons": [account_obs.message],
             "next_step": "respond",
         }
 
     account: AccountSummary = account_obs
     risk_profile = state.user_profile.get("risk_profile", "MODERATE")
 
-    # Evaluación con el Motor Determinista de Riesgo (RiskPolicyService)
+    # Evaluación con el Motor Determinista de Riesgo (RiskPolicyService carga risk-management-framework/SKILL.md)
     risk_service = RiskPolicyService()
+    skills_loaded = list(dict.fromkeys([*state.skills_loaded, risk_service.policy_skill.name]))
     risk_result = risk_service.evaluate_proposal(draft, account, risk_profile=risk_profile)
 
     if not risk_result.is_approved:
         logger.warning("Propuesta rechazada por políticas de riesgo: %s", risk_result.rejection_reasons)
         rejection_bullets = "\n".join([f"- {r}" for r in risk_result.rejection_reasons])
         msg = (
-            f"❌ **Propuesta Rechazada por el Gestor de Riesgo**:\n"
+            f"❌ **Propuesta Rechazada por el Gestor de Riesgo** (`{risk_service.policy_skill.name} v{risk_service.policy_skill.version}`):\n"
             f"El trade sugerido para **{draft.ticker}** incumple las normas de control de capital:\n"
             f"{rejection_bullets}\n\n"
             f"*La orden ha sido cancelada sin llegar al broker.*"
@@ -106,6 +113,10 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
         return {
             "messages": [AIMessage(content=msg)],
             "trade_proposal": None,
+            "tools_used": tools_used,
+            "skills_loaded": skills_loaded,
+            "risk_decision": "REJECTED",
+            "risk_rejection_reasons": risk_result.rejection_reasons,
             "next_step": "respond",
         }
 
@@ -134,6 +145,7 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
             "risk_pct": risk_result.risk_percentage_equity,
             "position_value_usd": risk_result.position_value_usd,
             "account_equity": account.equity,
+            "policy_skill": f"{risk_service.policy_skill.name} v{risk_service.policy_skill.version}",
             "environment": "Alpaca Paper Trading (Sandbox)",
         }
     )
@@ -170,6 +182,10 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
             "validated_proposal": proposal,
             "order_receipt": receipt,
             "trade_proposal": None,
+            "tools_used": list(dict.fromkeys([*tools_used, "alpaca_execute_order"])),
+            "skills_loaded": skills_loaded,
+            "risk_decision": "APPROVED",
+            "risk_rejection_reasons": [],
             "next_step": "respond",
         }
 
@@ -185,5 +201,9 @@ def risk_gatekeeper_node(state: AgentState) -> dict:
             "messages": [AIMessage(content=msg)],
             "validated_proposal": proposal,
             "trade_proposal": None,
+            "tools_used": tools_used,
+            "skills_loaded": skills_loaded,
+            "risk_decision": "USER_REJECTED",
+            "risk_rejection_reasons": [proposal.human_verdict_reason],
             "next_step": "respond",
         }

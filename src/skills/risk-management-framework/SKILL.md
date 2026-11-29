@@ -24,8 +24,9 @@ $$\text{Cantidad Máxima} = \left\lfloor \frac{\text{Equity} \times \text{Riesgo
 Si la cantidad calculada es menor a 1 acción, la orden queda **rechazada** por falta de capital suficiente para soportar la volatilidad del activo.
 
 ## 3. Límite de Exposición Total por Activo (Concentración Máxima)
-- El valor nominal total de la posición ($\text{Precio Entrada} \times \text{Cantidad}$) no puede superar el **$10\%$ del Equity total de la cuenta**, independientemente de la cercanía del Stop-Loss.
-- Esto previene el riesgo de liquidez y saltos de precio (gaps de apertura).
+- El valor nominal **acumulado** por activo (posiciones abiertas existentes + órdenes pendientes en la misma dirección + la nueva operación) no puede superar el **$10\%$ del Equity total de la cuenta**, independientemente de la cercanía del Stop-Loss.
+- Si el activo ya cuenta con exposición previa, solo se autoriza el cupo remanente hasta alcanzar el $10\%$; si el cupo ya está agotado, la nueva orden se rechaza automáticamente.
+- Esto previene la sobreconcentración, el riesgo de liquidez y saltos de precio (gaps de apertura).
 
 ## 4. Reglas Duras de Validación (Invariantes de Seguridad)
 1. **Stop-Loss Obligatorio**: Si una propuesta no define un precio de Stop-Loss válido, se rechaza de inmediato.

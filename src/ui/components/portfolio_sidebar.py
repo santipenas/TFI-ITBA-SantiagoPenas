@@ -36,7 +36,7 @@ def render_portfolio_sidebar():
 
     # 2. Estado de Cuenta de Alpaca Paper Trading
     st.sidebar.subheader("📈 Alpaca Paper Trading")
-    if st.sidebar.button("🔄 Actualizar Saldo", use_container_width=True):
+    if st.sidebar.button("🔄 Actualizar Saldo", width="stretch"):
         st.rerun()
 
     account_data = get_account_and_positions()
@@ -64,7 +64,7 @@ def render_portfolio_sidebar():
                     }
                 )
             df_pos = pd.DataFrame(pos_records)
-            st.sidebar.dataframe(df_pos, hide_index=True, use_container_width=True)
+            st.sidebar.dataframe(df_pos, hide_index=True, width="stretch")
         else:
             st.sidebar.caption("Sin posiciones abiertas actualmente.")
 
@@ -85,7 +85,7 @@ def render_portfolio_sidebar():
                     }
                 )
             df_orders = pd.DataFrame(order_records)
-            st.sidebar.dataframe(df_orders, hide_index=True, use_container_width=True)
+            st.sidebar.dataframe(df_orders, hide_index=True, width="stretch")
             has_pending = any(o.status.lower() in ["accepted", "new", "held"] for o in account_data.open_orders)
             if has_pending:
                 st.sidebar.info("ℹ️ Órdenes en espera de apertura de mercado de Wall Street.")
@@ -109,7 +109,7 @@ def render_portfolio_sidebar():
                         }
                     )
                 df_hist = pd.DataFrame(hist_records)
-                st.dataframe(df_hist, hide_index=True, use_container_width=True)
+                st.dataframe(df_hist, hide_index=True, width="stretch")
             else:
                 st.caption("Sin operaciones registradas.")
 

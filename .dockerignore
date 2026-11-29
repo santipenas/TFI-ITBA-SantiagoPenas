@@ -1,0 +1,24 @@
+# Entornos virtuales y caches locales
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+.langchain/
+
+# Control de versiones e IDEs
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Secretos y bases de datos locales (se inyectan/montan en runtime vía docker-compose)
+.env
+*.env
+data/*.db*
+data/*.sqlite*
+
+# Tests y resultados locales de evaluación
+tests/
+evals/

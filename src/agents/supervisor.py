@@ -56,9 +56,18 @@ def supervisor_node(state: AgentState) -> dict:
             decision.reasoning,
         )
 
-        update: dict = {"next_step": decision.next_agent}
-        if decision.ticker:
-            update["current_ticker"] = decision.ticker.upper()
+        update: dict = {
+            "next_step": decision.next_agent,
+            "routed_agent": decision.next_agent,
+            "current_ticker": decision.ticker.upper() if decision.ticker else None,
+            "tools_used": [],
+            "skills_loaded": [],
+            "proposal_generated": False,
+            "trade_proposal": None,
+            "order_receipt": None,
+            "risk_decision": None,
+            "risk_rejection_reasons": [],
+        }
 
         if decision.next_agent == "respond" and decision.response_text:
             update["messages"] = [AIMessage(content=decision.response_text)]
@@ -70,4 +79,13 @@ def supervisor_node(state: AgentState) -> dict:
         return {
             "messages": [AIMessage(content="Entendido. ¿En qué activo o consulta de mercado puedo ayudarte hoy?")],
             "next_step": "respond",
+            "routed_agent": "respond",
+            "current_ticker": None,
+            "tools_used": [],
+            "skills_loaded": [],
+            "proposal_generated": False,
+            "trade_proposal": None,
+            "order_receipt": None,
+            "risk_decision": None,
+            "risk_rejection_reasons": [],
         }

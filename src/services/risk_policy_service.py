@@ -4,6 +4,7 @@ from math import floor
 
 from src.contracts.models import AccountSummary
 from src.contracts.trade_schemas import RiskCheckResult, TradeProposalDraft
+from src.skills.loader import load_skill
 from src.utils.logger import get_logger
 
 logger = get_logger("services.risk_policy")
@@ -15,14 +16,43 @@ class RiskPolicyService:
     def __init__(
         self,
         default_max_risk_pct: float = 0.02,  # 2% máximo por trade
-        max_position_equity_pct: float = 0.10,  # 10% máximo por activo (concentración)
+        max_position_equity_pct: float = 0.10,  # 10% máximo acumulado por activo (concentración)
         min_sl_distance_pct: float = 0.005,  # 0.5% distancia mínima al SL
         min_risk_reward_ratio: float = 1.5,  # Ratio 1.5:1 mínimo
+        max_pending_orders: int = 3,  # Máximo 3 órdenes simultáneas pendientes (SOP Regla 4)
     ):
         self.default_max_risk_pct = default_max_risk_pct
         self.max_position_equity_pct = max_position_equity_pct
         self.min_sl_distance_pct = min_sl_distance_pct
         self.min_risk_reward_ratio = min_risk_reward_ratio
+        self.max_pending_orders = max_pending_orders
+        self.policy_skill = load_skill("risk-management-framework")
+
+    @staticmethod
+    def _calculate_existing_ticker_exposure(
+        ticker: str,
+        side: str,
+        entry_price: float,
+        account: AccountSummary,
+    ) -> float:
+        """Calcula la exposición acumulada actual en USD para el mismo ticker y dirección."""
+        target_ticker = ticker.upper()
+        target_pos_side = "long" if side.upper() == "BUY" else "short"
+        target_order_side = side.lower()
+
+        positions_exposure = sum(
+            abs(pos.qty) * pos.current_price
+            for pos in account.open_positions
+            if pos.symbol.upper() == target_ticker and pos.side.lower() == target_pos_side
+        )
+
+        pending_orders_exposure = sum(
+            abs(order.qty) * (order.limit_price if order.limit_price else entry_price)
+            for order in account.open_orders
+            if order.symbol.upper() == target_ticker and order.side.lower() == target_order_side
+        )
+
+        return positions_exposure + pending_orders_exposure
 
     def evaluate_proposal(
         self,
@@ -41,6 +71,13 @@ class RiskPolicyService:
             RiskCheckResult con la decisión final y la cantidad de acciones autorizada.
         """
         rejection_reasons: list[str] = []
+        logger.info(
+            "Aplicando SOP '%s' v%s sobre propuesta %s %s",
+            self.policy_skill.name,
+            self.policy_skill.version,
+            draft.side,
+            draft.ticker,
+        )
 
         # 0. Verificar si la cuenta de trading está bloqueada
         if account.is_trading_blocked:
@@ -48,6 +85,13 @@ class RiskPolicyService:
             return RiskCheckResult(
                 is_approved=False,
                 rejection_reasons=rejection_reasons,
+            )
+
+        # 0.b Límite de Órdenes Pendientes Simultáneas (SOP Regla 4: máximo 3)
+        pending_count = len(account.open_orders)
+        if pending_count >= self.max_pending_orders:
+            rejection_reasons.append(
+                f"Se alcanzó el límite máximo de órdenes pendientes simultáneas ({pending_count}/{self.max_pending_orders}) en Alpaca."
             )
 
         # 1. Determinar el porcentaje de riesgo según el perfil
@@ -105,35 +149,54 @@ class RiskPolicyService:
                 f"El capital disponible no permite comprar al menos 1 acción respetando el riesgo máximo de ${max_allowed_risk_usd:.2f} USD."
             )
 
-        # 5. Límite de Exposición Máxima por Activo (10% del Equity)
+        # 5. Límite de Exposición Acumulada por Activo (10% del Equity: posiciones + órdenes pendientes + nueva orden)
         max_position_value_usd = equity * self.max_position_equity_pct
+        existing_exposure_usd = self._calculate_existing_ticker_exposure(
+            ticker=draft.ticker,
+            side=draft.side,
+            entry_price=entry_price,
+            account=account,
+        )
+        remaining_exposure_usd = max(0.0, max_position_value_usd - existing_exposure_usd)
         nominal_value = calculated_qty * entry_price
 
-        # Ajuste a la baja si excede el 10%
-        if nominal_value > max_position_value_usd:
-            adjusted_qty = floor(max_position_value_usd / entry_price)
+        if existing_exposure_usd >= max_position_value_usd:
+            calculated_qty = 0
+            nominal_value = 0.0
+            rejection_reasons.append(
+                f"Exposición acumulada máxima alcanzada para {draft.ticker.upper()}: ya existe ${existing_exposure_usd:,.2f} USD "
+                f"({existing_exposure_usd / equity:.1%} del equity) frente al límite del {self.max_position_equity_pct:.0%} "
+                f"(${max_position_value_usd:,.2f} USD)."
+            )
+        elif nominal_value > remaining_exposure_usd:
+            adjusted_qty = floor(remaining_exposure_usd / entry_price)
             if adjusted_qty < calculated_qty:
                 calculated_qty = adjusted_qty
                 nominal_value = calculated_qty * entry_price
 
-        if calculated_qty < 1:
-            rejection_reasons.append(
-                f"La exposición máxima del 10% (${max_position_value_usd:.2f} USD) no alcanza para 1 acción de ${entry_price:.2f} USD."
-            )
+            if calculated_qty < 1:
+                if existing_exposure_usd > 0:
+                    rejection_reasons.append(
+                        f"El cupo remanente de exposición para {draft.ticker.upper()} (${remaining_exposure_usd:,.2f} USD; "
+                        f"exposición actual: ${existing_exposure_usd:,.2f} USD) no alcanza para 1 acción de ${entry_price:.2f} USD."
+                    )
+                else:
+                    rejection_reasons.append(
+                        f"La exposición máxima del 10% (${max_position_value_usd:.2f} USD) no alcanza para 1 acción de ${entry_price:.2f} USD."
+                    )
 
-        # 6. Validación de Poder de Compra / Liquidez en Cash (Posiciones Long)
-        if draft.side == "BUY":
-            required_cash = nominal_value * 1.01  # Margen de seguridad del 1% para comisiones/spread
-            if required_cash > cash:
-                # Intentar reducir cantidad para ajustarse al efectivo disponible
-                max_affordable_qty = floor((cash * 0.95) / entry_price)
+        # 6. Validación de Poder de Compra / Liquidez en Cash (SOP Regla 3: <= 95% del efectivo disponible)
+        if draft.side == "BUY" and calculated_qty >= 1:
+            max_usable_cash = cash * 0.95
+            if nominal_value > max_usable_cash:
+                max_affordable_qty = floor(max_usable_cash / entry_price)
                 if max_affordable_qty < calculated_qty:
                     calculated_qty = max_affordable_qty
                     nominal_value = calculated_qty * entry_price
 
                 if calculated_qty < 1:
                     rejection_reasons.append(
-                        f"Efectivo disponible insuficiente (${cash:.2f} USD) para fondear la operación."
+                        f"Efectivo disponible insuficiente (${cash:,.2f} USD; máximo utilizable 95%: ${max_usable_cash:,.2f} USD) para fondear la operación."
                     )
 
         # 7. Decisión Final
