@@ -48,8 +48,7 @@ data/*.sqlite
 
 # IDEs & OS
 .idea/
-.vscode/*
-!.vscode/settings.json
+.vscode/
 *.swp
 *.swo
 *~

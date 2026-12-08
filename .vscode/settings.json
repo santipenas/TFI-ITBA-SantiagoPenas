@@ -1,5 +1,0 @@
-{
-  "python.analysis.extraPaths": ["."],
-  "python.autoComplete.extraPaths": ["."],
-  "python.analysis.autoSearchPaths": true
-}
