@@ -22,3 +22,4 @@ data/*.sqlite*
 # Tests y resultados locales de evaluación
 tests/
 evals/
+Docs/

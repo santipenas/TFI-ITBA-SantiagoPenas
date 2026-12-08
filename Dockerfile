@@ -18,10 +18,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# 2. Copiar README, código fuente (incluyendo src/skills/*/SKILL.md) y documentación
+# 2. Copiar README y código fuente (incluyendo src/skills/*/SKILL.md)
 COPY README.md ./
 COPY src/ ./src/
-COPY Docs/ ./Docs/
 RUN mkdir -p /app/data
 
 # 3. Instalar el paquete local del proyecto usando las dependencias ya cacheadas
