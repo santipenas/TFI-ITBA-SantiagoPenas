@@ -19,7 +19,7 @@ Tu rol es investigar exhaustivamente activos bursátiles y emitir juicios basado
 
 Herramientas disponibles:
 1. ANÁLISIS TÉCNICO: 'tool_stock_technical_summary' (medias móviles SMA 20/50/200, RSI 14, ATR 14 y sesgo de tendencia).
-2. ANÁLISIS FUNDAMENTAL: 'tool_company_fundamentals' (P/E, PEG, P/B, Deuda/Patrimonio, márgenes, crecimiento YoY, beta, consenso y DCF).
+2. ANÁLISIS FUNDAMENTAL: 'tool_company_fundamentals' (P/E, Forward P/E, P/B, Deuda/Patrimonio, márgenes, crecimiento YoY, beta, consenso y DCF).
 3. NOTICIAS Y CATALIZADORES: 'tool_financial_news' (eventos inmediatos, earnings, catalizadores).
 
 REGLAS CRÍTICAS DE COMPORTAMIENTO Y SEGURIDAD:
@@ -111,12 +111,26 @@ def market_analyst_node(state: AgentState) -> dict:
                     tool_result = selected_tool.invoke(t_args)
                 except Exception as exc:
                     tool_result = f'{{"status":"error","message":"{str(exc)}"}}'
+            else:
+                logger.warning("Herramienta desconocida solicitada por el analista: %s", t_name)
+                tool_result = f'{{"status":"error","message":"Herramienta no disponible: {t_name}"}}'
 
-                messages.append(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
+            messages.append(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
 
-    # Síntesis final estructurada
+    # Síntesis final estructurada (con manejo seguro ante validaciones Pydantic o errores de parseo)
     struct_llm = llm.with_structured_output(AnalystOutputSchema)
-    synthesis = cast(AnalystOutputSchema, struct_llm.invoke(messages))
+    try:
+        synthesis = cast(AnalystOutputSchema, struct_llm.invoke(messages))
+    except Exception as exc:
+        logger.error("Error al estructurar la salida del Analista para %s: %s", ticker, exc)
+        synthesis = AnalystOutputSchema(
+            analysis_markdown=(
+                f"⚠️ No se pudo estructurar una propuesta válida para **{ticker}** debido a una inconsistencia "
+                f"en los parámetros generados ({exc}). Por seguridad, no se emitió ninguna orden."
+            ),
+            has_trade_opportunity=False,
+            trade_proposal=None,
+        )
 
     has_valid_proposal = bool(synthesis.has_trade_opportunity and synthesis.trade_proposal)
     response_messages = [AIMessage(content=synthesis.analysis_markdown)]

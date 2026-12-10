@@ -51,27 +51,37 @@ def test_get_stock_technical_summary_success():
 
 
 def test_get_company_fundamentals_fmp_success():
-    """Verifica la respuesta de fundamentales con FMP mockeado."""
-    mock_ratios = [{"priceEarningsRatioTTM": 28.5, "debtEquityRatioTTM": 0.8, "netProfitMarginTTM": 0.25}]
-    mock_metrics = [{"marketCap": 2500000000000, "peRatioTTM": 28.5}]
+    """Verifica la respuesta de fundamentales con FMP Stable API mockeado."""
+    mock_ratios = [{"priceToEarningsRatioTTM": 28.5, "debtToEquityRatioTTM": 0.8, "netProfitMarginTTM": 0.25}]
+    mock_profile = [{"companyName": "Apple Inc.", "sector": "Technology", "marketCap": 2500000000000, "beta": 1.2}]
+    mock_growth = [{"revenueGrowth": 0.08}]
+    mock_target = [{"targetConsensus": 245.0}]
+    mock_dcf = [{"dcf": 210.5}]
+
+    def _make_resp(payload):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = payload
+        return resp
 
     with patch("requests.get") as mock_get, patch("src.config.settings.fmp_api_key", "mock_key"):
-        # Primer llamado: ratios, Segundo llamado: key-metrics
-        mock_resp1 = MagicMock()
-        mock_resp1.status_code = 200
-        mock_resp1.json.return_value = mock_ratios
-
-        mock_resp2 = MagicMock()
-        mock_resp2.status_code = 200
-        mock_resp2.json.return_value = mock_metrics
-
-        mock_get.side_effect = [mock_resp1, mock_resp2]
+        mock_get.side_effect = [
+            _make_resp(mock_ratios),
+            _make_resp(mock_profile),
+            _make_resp(mock_growth),
+            _make_resp(mock_target),
+            _make_resp(mock_dcf),
+        ]
 
         res = get_company_fundamentals("AAPL")
         assert isinstance(res, FundamentalRatios)
         assert res.ticker == "AAPL"
+        assert res.company_name == "Apple Inc."
         assert res.pe_ratio == 28.5
         assert res.debt_to_equity == 0.8
+        assert res.revenue_growth_yoy == 0.08
+        assert res.target_consensus_price == 245.0
+        assert res.dcf_fair_value == 210.5
 
 
 def test_get_financial_news_missing_key():

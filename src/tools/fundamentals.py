@@ -98,7 +98,7 @@ def get_company_fundamentals(ticker: str) -> FundamentalRatios | ToolErrorObserv
                             or ratios.get("priceEarningsRatioTTM")
                             or ratios.get("peRatioTTM")
                         ),
-                        forward_pe=ratios.get("forwardPriceToEarningsGrowthRatioTTM"),
+                        forward_pe=ratios.get("forwardPriceToEarningsRatioTTM") or ratios.get("forwardPE"),
                         price_to_book=ratios.get("priceToBookRatioTTM") or ratios.get("priceBookValueRatioTTM"),
                         debt_to_equity=ratios.get("debtToEquityRatioTTM") or ratios.get("debtEquityRatioTTM"),
                         profit_margins=ratios.get("netProfitMarginTTM"),
@@ -125,7 +125,7 @@ def get_company_fundamentals(ticker: str) -> FundamentalRatios | ToolErrorObserv
         yf_ticker = yf.Ticker(clean_ticker)
         info = yf_ticker.info or {}
 
-        if not info or "trailingPE" not in info and "marketCap" not in info:
+        if not info or ("trailingPE" not in info and "marketCap" not in info):
             return ToolErrorObservation(
                 code="FUNDAMENTALS_NOT_FOUND",
                 message=f"No se encontraron datos fundamentales para el activo '{clean_ticker}'.",

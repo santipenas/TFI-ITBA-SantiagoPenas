@@ -20,7 +20,7 @@ def tool_stock_technical_summary(ticker: str, timeframe: str = "1d", period_days
 
 @tool
 def tool_company_fundamentals(ticker: str) -> str:
-    """Obtiene ratios financieros y valuación fundamental (P/E, PEG, P/B, deuda, márgenes netos y operativos, crecimiento de ingresos, beta, precio objetivo consensuado de analistas y valor intrínseco por DCF) mediante Financial Modeling Prep (FMP).
+    """Obtiene ratios financieros y valuación fundamental (P/E, Forward P/E, P/B, deuda, márgenes netos y operativos, crecimiento de ingresos, beta, precio objetivo consensuado de analistas y valor intrínseco por DCF) mediante Financial Modeling Prep (FMP).
 
     Úsalo para evaluar la solvencia, calidad y valuación intrínseca del negocio antes de tomar una decisión de inversión.
     """

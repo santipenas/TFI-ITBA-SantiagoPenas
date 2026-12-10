@@ -120,7 +120,7 @@ for msg in st.session_state.messages:
 if st.session_state.last_analyzed_ticker:
     with st.expander(f"📊 Gráfico Interactivo de Velas: {st.session_state.last_analyzed_ticker}", expanded=True):
         try:
-            df_candles = get_historical_candles(st.session_state.last_analyzed_ticker, period="6mo", interval="1d")
+            df_candles = get_historical_candles(st.session_state.last_analyzed_ticker, period="1y", interval="1d")
             fig = create_candlestick_chart(df_candles, st.session_state.last_analyzed_ticker)
             st.plotly_chart(fig, width="stretch")
         except Exception as e:
@@ -157,7 +157,10 @@ if st.session_state.pending_interrupt:
 
 
 # Entrada de Chat del Usuario
-user_input = st.chat_input("Escribe tu consulta financiera (ej. 'Analizá NVDA para una compra swing')...")
+user_input = st.chat_input(
+    "Escribe tu consulta financiera (ej. 'Analizá NVDA para una compra swing')...",
+    disabled=bool(st.session_state.pending_interrupt),
+)
 
 if user_input and not st.session_state.pending_interrupt:
     # 1. Agregar y mostrar mensaje del usuario

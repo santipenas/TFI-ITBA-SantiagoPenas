@@ -67,14 +67,15 @@ def create_candlestick_chart(df: pd.DataFrame, ticker: str) -> go.Figure:
         )
 
     # 3. RSI
-    # Cálculo directo de RSI para el gráfico
+    # Cálculo directo de RSI para el gráfico (protegido contra división por cero)
     delta = df["close"].diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
     avg_gain = gain.rolling(14).mean()
     avg_loss = loss.rolling(14).mean()
-    rs = avg_gain / avg_loss
+    rs = avg_gain / avg_loss.replace(0, float("nan"))
     rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.where(avg_loss != 0, 100.0).where(~(avg_gain.isna() | avg_loss.isna()))
 
     fig.add_trace(
         go.Scatter(x=df.index, y=rsi, line=dict(color="#ab47bc", width=1.5), name="RSI 14"),

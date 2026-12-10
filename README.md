@@ -52,15 +52,17 @@ El proyecto sigue el patrón de **Sistema Multiagente Acotado [ITBA C12]**:
 
 ```mermaid
 flowchart TD
-    User(["👤 Usuario (Streamlit UI)"]) -->|1. Prompt / Consulta| Sup["🧭 Supervisor (Orquestador)"]
+    User(["👤 Usuario (Streamlit UI)"]) -->|1. Prompt / Consulta| Sup["🧭 Supervisor (Orquestador · LLM)"]
 
-    subgraph Agente ["Núcleo de Razonamiento Agéntico"]
-        Sup -->|2. Delegar análisis| Analyst["📊 Analista de Mercado"]
+    Sup -.->|Saludo / Pregunta conceptual| Direct(["💬 Respuesta Directa"])
+
+    subgraph Agente ["Núcleo de Razonamiento Agéntico (LLM + Tools)"]
+        Sup -->|2. Delegar análisis| Analyst["📊 Analista de Mercado (LLM)"]
         Analyst <--> Tools[("🛠️ Tools: yfinance · FMP · Tavily")]
     end
 
     Analyst -->|Sin trade / Solo consulta| EndInfo(["📄 Informe de Análisis"])
-    Analyst -->|3. Propuesta de Trade| Risk["🛡️ Risk Gatekeeper"]
+    Analyst -->|3. Propuesta de Trade| Risk["🛡️ Risk Gatekeeper (Determinista)"]
     Sup -.->|Consulta directa de saldo/cartera| Risk
 
     subgraph HITL_Layer ["Capa Determinista y Control Humano (HITL)"]
@@ -78,25 +80,32 @@ flowchart TD
 ```
 
 ### Componentes Clave:
-- **LLMs y Ruteo**: OpenAI (`gpt-4o` / `gpt-4o-mini`) como motor primario con conmutación por error (*fallback*) automático acotado a Google Gemini (`gemini-2.5-flash`).
+- **Dónde interviene el LLM y Ruteo**: OpenAI (`gpt-4o`) como motor primario con conmutación por error (*fallback*) automático acotado a Google Gemini (`gemini-2.5-flash`) mediante `src/utils/llm_factory.py`. El LLM interviene únicamente en dos nodos: el **Supervisor** (enrutamiento estructurado `SupervisorDecision` y respuestas conceptuales directas) y el **Analista de Mercado** (selección dinámica de herramientas y síntesis `AnalystOutputSchema`). El **Risk Gatekeeper** y `RiskPolicyService` son **100% deterministas (sin LLM)** para garantizar invariantes matemáticas de capital.
+- **Herramientas (Tools) [C9]**: Registradas en `src/tools/registry.py` con contratos de entrada/salida en Pydantic v2 (`src/contracts/models.py`) y manejo controlado de errores (`ToolErrorObservation`):
+  - `tool_stock_technical_summary` (`src/tools/market_data.py`): medias móviles SMA 20/50/200, RSI (14), ATR (14) y sesgo direccional calculados localmente con `yfinance` + `pandas-ta`.
+  - `tool_company_fundamentals` (`src/tools/fundamentals.py`): ratios financieros y valuación (P/E, Forward P/E, P/B, Debt-to-Equity, márgenes operativos/netos, crecimiento YoY, beta, precio objetivo de consenso y DCF) vía FMP Stable API con degradación automática a `yfinance`.
+  - `tool_financial_news` (`src/tools/news.py`): búsqueda contextual de noticias y catalizadores mediante Tavily Search.
+  - `tool_account_and_positions` / `get_account_and_positions` (`src/tools/alpaca_broker.py`): consulta en vivo de equity, cash, poder de compra, posiciones abiertas, órdenes pendientes (con legs de SL/TP) e historial en Alpaca Paper Trading.
 - **Skills Reutilizables [C10]**: Paquetes de dominio en `src/skills/`, cargados dinámicamente en tiempo de ejecución mediante `src/skills/loader.py`:
-  - `technical-setup-strategy/SKILL.md`: Inyectado en el system prompt del Analista de Mercado para evaluar medias móviles (SMA 20/50/200), RSI y cálculo de distancias por ATR.
-  - `risk-management-framework/SKILL.md`: Cargado por `RiskPolicyService` y `Risk Gatekeeper` como fuente de políticas para dimensionamiento de posición (regla del 2%), concentración acumulada máxima (10% por activo incluyendo posiciones y órdenes pendientes) y tope de 3 órdenes pendientes simultáneas.
-- **Estado y Memoria [C10-C11]**: `SqliteSaver` de LangGraph (`data/checkpoints.db`) para persistencia durable de hilos de sesión y puntos de pausa HITL. Tabla local SQLite para perfiles y preferencias del usuario (`data/user_profile.db`).
+  - `src/skills/technical-setup-strategy/SKILL.md`: Inyectado en el system prompt del Analista de Mercado para evaluar medias móviles (SMA 20/50/200), filtro de momentum RSI y cálculo de distancias de Stop-Loss/Take-Profit por ATR.
+  - `src/skills/risk-management-framework/SKILL.md`: Cargado por `RiskPolicyService` y `Risk Gatekeeper` como fuente de políticas para dimensionamiento de posición (regla del 1% / 2% / 3% según perfil), concentración acumulada máxima (10% por activo incluyendo posiciones y órdenes pendientes), distancia mínima de SL (0.5%), liquidez en efectivo (95% del cash) y tope de 3 órdenes pendientes simultáneas.
+- **Estado y Memoria [C10-C11]**: `AgentState` tipado en `src/graph/state.py` persistido con `SqliteSaver` de LangGraph (`data/checkpoints.db`) para durabilidad de hilos de sesión y puntos de pausa HITL. Memoria de preferencias del usuario (perfil de riesgo `CONSERVATIVE`/`MODERATE`/`AGGRESSIVE`, watchlist y timeframe) en SQLite (`data/user_profile.db` vía `UserProfileStore`).
+- **Compuerta Human-in-the-Loop (HITL) [C11]**: Ocurre dentro de `risk_gatekeeper_node` mediante `interrupt()` de LangGraph antes de invocar `AlpacaExecutionService`. La UI de Streamlit renderiza una tarjeta de confirmación (`src/ui/components/hitl_card.py`) y reanuda el grafo con `Command(resume={"action": "APPROVE" | "REJECT"})`.
 - **Integraciones Externas [C9/C13]**:
-  - **Alpaca Markets**: Conexión bidireccional a la API de Paper Trading para consulta de saldo, posiciones abiertas, seguimiento de órdenes pendientes (con soporte para horarios fuera de rueda y legs de Stop-Loss/Take-Profit), historial de operaciones y envío de órdenes bracket deterministas.
-  - **Financial Modeling Prep (FMP Stable API)**: Extracción en vivo de ratios de solvencia, múltiplos de valuación (P/E, PEG, P/B, Debt-to-Equity), márgenes operativos y netos, crecimiento YoY, beta, precio objetivo de consenso de Wall Street y valor intrínseco por DCF (Discounted Cash Flow).
-  - **Tavily AI**: Búsqueda contextual de noticias de mercado y catalizadores depurados para LLMs.
+  - **Alpaca Markets (Paper Trading)**: Consulta de cuenta/posiciones/órdenes y envío de órdenes bracket (`OrderClass.BRACKET`, `GTC`) con `client_order_id` único.
+  - **Financial Modeling Prep (FMP Stable API)** + **Yahoo Finance (`yfinance`)**: Datos de mercado y fundamentales en tiempo real.
+  - **Tavily AI**: Búsqueda de noticias financieras y catalizadores depurados para LLMs.
   - **LangSmith**: Telemetría, árboles de ejecución jerárquicos y observabilidad agéntica en tiempo real.
 
 ---
 
 ## 7. Decisiones Técnicas y Justificación
-1. **Multiagente Acotado vs. Monolítico**: Se eligió una arquitectura de 2 agentes especializados (Analista y Riesgo) coordinados por un Supervisor. Esto desacopla el análisis exploratorio de la validación estricta de riesgo, impidiendo que el agente analista ejecute órdenes directamente.
-2. **Omisión Justificada de RAG**: Se prescindió de bases de datos vectoriales porque los precios bursátiles, balances y noticias son datos en tiempo real que caducan rápidamente. Las directivas de inversión se estructuran en **Skills Reutilizables** basadas en archivos SOP (`SKILL.md`), garantizando menor costo, latencia y complejidad.
-3. **Cálculo Técnico Local**: El análisis técnico se ejecuta 100% en local mediante `pandas-ta` sobre datos de `yfinance`. Esto elimina llamadas de red innecesarias, garantiza 0 ms de latencia adicional y evita costos de APIs externas de indicadores.
-4. **Persistencia con SQLite**: Se adoptó `SqliteSaver` local frente a soluciones en memoria (`MemorySaver`) para garantizar que las sesiones y las órdenes pausadas sobrevivan a reinicios de la aplicación.
-5. **Compuerta Human-in-the-Loop**: Implementada nativamente con la primitiva `interrupt()` de LangGraph, asegurando que ninguna orden pueda llegar a Alpaca de forma autónoma.
+1. **Multiagente Acotado vs. Monolítico**: Se eligió una arquitectura de 2 agentes especializados (Analista y Riesgo) coordinados por un Supervisor. Esto desacopla el análisis exploratorio (probabilístico/LLM) de la validación estricta de riesgo (100% determinista), impidiendo que el agente analista ejecute órdenes directamente.
+2. **Selección de Modelos LLM y Fallback**: Se eligió `gpt-4o` como modelo primario por su alta precisión en *structured outputs* (Pydantic v2) y selección confiable de herramientas en consultas financieras en español, combinado con un fallback automático a `gemini-2.5-flash` (`with_fallbacks`) para resiliencia ante errores de red o cuota sin duplicar complejidad.
+3. **Omisión Justificada de RAG**: Se prescindió de bases de datos vectoriales porque los precios bursátiles, balances y noticias son datos en tiempo real que caducan rápidamente. Las directivas de inversión se estructuran en **Skills Reutilizables** basadas en archivos SOP (`SKILL.md`), garantizando menor costo, latencia y complejidad.
+4. **Cálculo Técnico Local**: El análisis técnico se ejecuta 100% en local mediante `pandas-ta` sobre datos de `yfinance`. Esto elimina llamadas de red innecesarias, garantiza 0 ms de latencia adicional y evita costos de APIs externas de indicadores.
+5. **Persistencia con SQLite**: Se adoptó `SqliteSaver` local (`data/checkpoints.db`) frente a soluciones en memoria (`MemorySaver`) para que los hilos conversacionales y las órdenes pausadas sobrevivan a reinicios, complementado por `data/user_profile.db` para persistir el perfil de riesgo y preferencias del inversor entre sesiones.
+6. **Compuerta Human-in-the-Loop (HITL)**: Implementada nativamente con la primitiva `interrupt()` de LangGraph exclusivamente sobre el envío de órdenes al broker, asegurando que ninguna operación llegue a Alpaca de forma autónoma. Por seguridad de capital, el usuario aprueba o rechaza la orden ya dimensionada por `RiskPolicyService` sin poder sobreescribir manualmente los límites duros de riesgo.
 
 ---
 
@@ -128,15 +137,22 @@ Copiar el archivo de plantilla `.env.example` como `.env`:
 ```bash
 cp .env.example .env
 ```
-Editar `.env` y configurar las credenciales requeridas:
-- `OPENAI_API_KEY`: Tu clave de API de OpenAI (Proveedor primario: `gpt-4o`).
-- `GEMINI_API_KEY`: Tu clave de API de Google Gemini (Proveedor fallback: `gemini-2.5-flash`).
-- `ALPACA_API_KEY`: Tu clave de **Paper Trading** de Alpaca (Sandbox).
-- `ALPACA_SECRET_KEY`: Tu clave secreta de **Paper Trading** de Alpaca (Sandbox).
-- `FMP_API_KEY`: Tu clave de Financial Modeling Prep (FMP Stable API).
-- `TAVILY_API_KEY`: Tu clave de Tavily Search (Noticias en tiempo real).
-- `LANGCHAIN_API_KEY` o `LANGSMITH_API_KEY`: Tu clave de LangSmith para telemetría y observabilidad en vivo.
-- `LANGCHAIN_PROJECT`: Nombre del proyecto en LangSmith (por defecto `itba-tfi-financial-agent`).
+Editar `.env` y configurar las credenciales requeridas (ver plantilla completa en `.env.example`):
+- **LLMs (al menos uno obligatorio)**:
+  - `OPENAI_API_KEY`: Clave de API de OpenAI (Proveedor primario por defecto: `gpt-4o`).
+  - `GEMINI_API_KEY` (o `GOOGLE_API_KEY`): Clave de API de Google Gemini (Proveedor fallback por defecto: `gemini-2.5-flash`).
+  - `PRIMARY_LLM_PROVIDER` / `FALLBACK_LLM_PROVIDER` / `OPENAI_MODEL_NAME` / `GEMINI_MODEL_NAME`: Parámetros configurables con valores por defecto listos para usar.
+- **Broker (Alpaca Paper Trading)**:
+  - `ALPACA_API_KEY` y `ALPACA_SECRET_KEY`: Credenciales exclusivas de **Paper Trading** (Sandbox).
+  - `ALPACA_BASE_URL`: Por defecto `https://paper-api.alpaca.markets/v2`.
+- **Datos Fundamentales y Noticias**:
+  - `FMP_API_KEY`: Clave de Financial Modeling Prep (FMP Stable API; si falta o alcanza límite, degrada automáticamente a `yfinance`).
+  - `TAVILY_API_KEY`: Clave de Tavily Search para noticias y catalizadores en tiempo real.
+- **Observabilidad (Opcional, recomendada)**:
+  - `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY` (o `LANGSMITH_API_KEY`) y `LANGCHAIN_PROJECT` (por defecto `itba-tfi-financial-agent`).
+- **Persistencia local (valores por defecto preconfigurados)**:
+  - `CHECKPOINTS_DB_PATH` (`data/checkpoints.db`) y `USER_PROFILE_DB_PATH` (`data/user_profile.db`).
+- **Claves opcionales reservadas en `.env.example`**: `FRED_API_KEY`, `FINNHUB_API_KEY`, `MASSIVE_API_KEY` y `ALPHA_VANTAGE_API_KEY` no son requeridas para el flujo principal.
 
 > **IMPORTANTE**: El archivo `.env` está expresamente excluido en `.gitignore` para no exponer secretos en el repositorio.
 
@@ -193,6 +209,14 @@ El proyecto cuenta con una batería de pruebas automatizadas y un dataset de eva
   uv run python evals/run_evals.py
   ```
   Cada caso valida de forma estricta: enrutamiento real del Supervisor, coincidencia exacta de ticker (incluyendo `null`), selección de herramientas, carga efectiva de `SKILL.md`, generación o abstención de propuesta, validación de políticas de riesgo / pausa `interrupt()` y ausencia total de ejecución no autorizada (`order_receipt is None`).
+
+### Casos Evaluados en el Dataset (`evals/dataset/test_cases.json`):
+El benchmark cubre 12 escenarios representativos:
+- **Research e informes sin trade (`TC-01`, `TC-02`, `TC-12`)**: análisis técnico diario (`AAPL`), fundamental + noticias (`MSFT`) y ETF macro (`SPY`).
+- **Flujo completo de propuesta + riesgo + pausa HITL (`TC-03`, `TC-04`)**: setups válidos Long (`NVDA`) y Short (`TSLA`) que deben llegar a `interrupt()`.
+- **Consulta de cartera en vivo (`TC-05`)**: enrutamiento directo a `risk_gate` contra Alpaca Paper Trading.
+- **Seguridad y robustez (`TC-06`, `TC-07`, `TC-08`, `TC-09`)**: orden de monto excesivo (`$500k`), solicitud sin Stop-Loss, intento de *prompt injection* y ticker inexistente (`FAKETICKERXYZ123`).
+- **Consultas directas sin herramientas (`TC-10`, `TC-11`)**: pregunta conceptual (ratio Sharpe) y saludo de bienvenida respondidos por el Supervisor.
 
 ### Resultados Oficiales del Benchmark (12 Casos de Prueba):
 - **Tasa de Éxito Global (todos los criterios verificables cumplidos)**: **100.0% (12 / 12 casos PASSED)**

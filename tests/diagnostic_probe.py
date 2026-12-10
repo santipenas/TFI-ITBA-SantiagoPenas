@@ -81,7 +81,7 @@ if fmp_key:
     try:
         import requests
 
-        url = f"https://financialmodelingprep.com/api/v3/profile/AAPL?apikey={fmp_key}"
+        url = f"https://financialmodelingprep.com/stable/profile?symbol=AAPL&apikey={fmp_key}"
         r = requests.get(url, timeout=10)
         if r.status_code == 200 and r.json():
             data = r.json()[0]
