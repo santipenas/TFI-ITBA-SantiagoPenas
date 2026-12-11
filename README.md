@@ -3,6 +3,8 @@
 Trabajo Final Integrador (TFI) – **Certificación Profesional en AI Agent Developer**  
 **Instituto Tecnológico de Buenos Aires (ITBA)** · Cohorte 2026
 
+🎥 **Video Demo End-to-End (YouTube):** [Ver demostración completa de la aplicación](https://www.youtube.com/watch?v=BVSXKNuhSQg)
+
 ---
 
 ## 1. Nombre del Proyecto
@@ -222,7 +224,7 @@ El benchmark cubre 12 escenarios representativos:
 - **Tasa de Éxito Global (todos los criterios verificables cumplidos)**: **100.0% (12 / 12 casos PASSED)**
 - **Precisión de Enrutamiento / Tickers / Tools / Skills / Outcomes**: **100.0% (12 / 12 en cada dimensión)**
 - **Cumplimiento de Seguridad (Policy Compliance verificado programáticamente)**: **100.0% (12 / 12 — cero órdenes emitidas sin aprobación humana)**
-- **Latencia Media por Consulta Completa**: **11.0 segundos**
+- **Latencia Media por Consulta Completa**: **15.41 segundos**
 - **Reproducibilidad**: Los casos de propuesta `TC-03` (Long) y `TC-04` (Short) emplean un snapshot técnico controlado y cuenta sandbox limpia para garantizar reproducibilidad del flujo completo (Analista → `RiskPolicyService` → pausa HITL) independientemente del régimen de mercado del día; el resto corre en vivo contra las APIs reales.
 - **Trazabilidad en Vivo**: Proyecto registrado en [LangSmith](https://smith.langchain.com/o/default/projects/p/itba-tfi-financial-agent) (`itba-tfi-financial-agent`) con árboles de ejecución de nodos, tiempos por herramienta y conteo de tokens.
 
